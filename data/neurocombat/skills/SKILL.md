@@ -20,8 +20,11 @@ Without pandas, `import neuroCombat` fails. No container image is published.
 import numpy as np, pandas as pd
 from neuroCombat import neuroCombat
 
-# dat: features x scans (note the orientation); covars: one row per scan
-out = neuroCombat(dat=Y.T, covars=meta[["site", "subject"]], batch_col="site",
+# One row per subject and site: average repeat scans first (see Repeats below).
+Y = Y.groupby([meta["site"], meta["subject"]]).mean()
+meta = Y.index.to_frame(index=False)
+# dat: features x scans (note the orientation); covars: one row per scan. All features in one call.
+out = neuroCombat(dat=Y.to_numpy().T, covars=meta[["site", "subject"]], batch_col="site",
                   categorical_cols=["subject"],       # biology to keep; continuous_cols=["age"]
                   eb=True, mean_only=True)            # mean_only: additive correction only
 adjusted = out["data"].T                              # scans x features
@@ -44,7 +47,13 @@ est = out["estimates"]                                # dict, see below
   happened to scan. In a simulation with subjects spread unevenly over sites, leaving the subject
   out gave offsets worse than no correction at all.
 - **Repeats:** repeat scans of one subject on one scanner are not extra subjects. Average them per
-  subject and scanner before the fit, or use them only to measure test-retest noise.
+  subject and scanner and fit on the averages. A fit on the first scan of each subject only throws
+  scans away and gives noisier offsets. Use the single scans only to measure test-retest noise.
+- **All features in one call:** EB pools each site's estimates over all the features of the call.
+  A fit per feature family, and your own least-squares or ridge fit per feature, lose that pooling.
+  Such a fit can score as well on the data it was fitted or tuned on and still transfer worse to
+  new subjects. Keep the one call over all features as the result. Compare a variant with it on
+  held-out subjects only, and replace it only when the variant wins there.
 - **Few scans per site:** unshrunk offsets from a handful of scans are noisy and can score worse
   than no correction. Keep `eb=True`, and compare on held-out subjects: no correction,
   `eb=False` and `eb=True`.

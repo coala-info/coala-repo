@@ -47,6 +47,20 @@ gates = a.uns["gates"]                                      # the gate used for 
 - `method="all"` fits one gate over all images, and `"by_image"` fits one gate per image. Per-image gates follow batch effects, but they fail on an image with few positive cells.
 - Manual gates: `pd.DataFrame({"marker": ["CD3", "CD68"], "gate": [0.3, 0.45]})`, on the input scale (after `log1p` when `log=True`). Markers left out get a GMM gate.
 - Cells whose value equals the gate value become exactly 0.5. When the gate falls on a value many cells share (often 0), all of them sit at 0.5, so count positives with `> 0.5`, not `>= 0.5`.
+- **A fixed cut on the input values is not a gate.** `> 0.5` means "positive" only after `rescale`. On the input values it is an arbitrary cut, also when they already run from 0 to 1: each marker has its own background level, and its gate can sit far below or above 0.5. Fit the gates before any rule that counts positive cells.
+- **Without scimap** (the import fails and you do not switch image), fit the same gates with scikit-learn and go on from `X`:
+
+```python
+from sklearn.mixture import GaussianMixture
+def gmm_gate(v, n=200_000, seed=0):                 # what rescale(gate=None) does for one marker
+    v = np.asarray(v, float); v = v[np.isfinite(v)]
+    v = np.random.default_rng(seed).choice(v, min(len(v), n), replace=False).reshape(-1, 1)
+    return float(GaussianMixture(2, random_state=seed).fit(v).means_.mean())
+gates = pd.Series({m: gmm_gate(df[m]) for m in markers})       # np.log1p(df[m]) for raw counts
+X = (df[markers] > gates) * 1.0                     # 1 above the gate, so `X > 0.5` works below
+pos_share = (X > 0.5).groupby(df["cluster"].astype(str)).mean()
+```
+
 - **Check every lineage gate.** Print, for each marker, the share of all cells above its gate, and the share in each cluster. A lineage marker that is positive in a large part of every cluster has its gate in the background, from spill-over, non-specific staining or a skewed distribution. Raise that gate by hand, or read that marker only relative to other clusters.
 
 ## Phenotype cells

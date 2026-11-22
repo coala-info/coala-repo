@@ -54,51 +54,59 @@ fg = morphology.remove_small_objects(fg, min_size=int(0.3 * np.pi * r_px ** 2))
 dist = ndi.distance_transform_edt(fg)
 seeds = measure.label(morphology.h_maxima(ndi.gaussian_filter(dist, 2), h=0.15 * r_px))
 nuclei = segmentation.watershed(-dist, seeds, mask=fg)   # or peak_local_max(min_distance≈r_px)
+nuclei = split_by_depth(nuclei, stack, r_px)   # z-stack input: always run it (defined below)
 ```
 - Space watershed seeds by the expected radius (`h_maxima` height or `peak_local_max(min_distance=...)`).
   Seeds closer than a radius split one nucleus into several; seeds too far apart merge touching ones.
 
 Nuclei that overlap in a projection. Two nuclei at different depths can overlap in XY. A max
-projection shows them as one object with no waist, and no seed setting splits it. After the 2D
-labels, run this whole block (`stack` is the nuclear channel, ZYX). The flag alone changes
-nothing; the loop decides what each flagged object is and fixes the labels:
+projection shows them as one object with no waist, and no seed setting splits it. So the last
+line of the recipe above calls this function on the 2D labels (`stack` is the nuclear channel,
+ZYX). Call it after every 2D segmentation of a z-stack, also on labels from Cellpose or another
+segmenter. A printed flag alone changes nothing; the function decides what each flagged object is
+and fixes the labels:
 
 ```python
-sm = ndi.gaussian_filter(stack.astype(float), (0.7, 2, 2))
-sm = np.clip(sm - np.median(sm), 0, None)
-depth = (sm * np.arange(len(sm))[:, None, None]).sum(0) / (sm.sum(0) + 1e-9)   # mean z per pixel
-props = measure.regionprops(nuclei)
-spread = {p.label: np.ptp(np.percentile(depth[p.slice][p.image], [5, 95])) for p in props}
-level = {p.label: np.median(depth[p.slice][p.image]) for p in props}
-v = np.array(list(spread.values()))
-cut = np.median(v) + 5 * 1.4826 * np.median(np.abs(v - np.median(v)))   # far above the others
-for p in props:
-    if spread[p.label] <= cut:
-        continue
-    d, obj = depth[p.slice], p.image               # two depth levels: cut along the step
-    hi = obj & (d > filters.threshold_otsu(d[obj]))
-    seeds = np.zeros(obj.shape, int)
-    for k, part in enumerate((obj & ~hi, hi), 1):
-        seeds[morphology.binary_erosion(part, morphology.disk(3))] = k
-    sub = segmentation.watershed(filters.sobel(d), seeds, mask=obj)
-    z = [np.median(d[sub == k]) for k in (1, 2)]
-    small = 1 + int((sub == 2).sum() < (sub == 1).sum())
-    part = np.zeros(nuclei.shape, bool); part[p.slice] = sub == small
-    ring = morphology.binary_dilation(part, morphology.disk(3)) & ~part
-    near = [n for n in np.unique(nuclei[ring]) if n not in (0, p.label)]
-    owner = [n for n in near if abs(level[n] - z[small - 1]) < abs(z[0] - z[1]) / 2]
-    what = "kept whole"
-    if owner:                                      # the 2D border was in the wrong place
-        nuclei[part] = owner[0]; what = f"part given to neighbour {owner[0]}"
-    elif part.sum() >= 0.3 * np.pi * r_px ** 2:    # a second nucleus
-        nuclei[part] = nuclei.max() + 1; what = "split in two"
-    print(p.label, round(spread[p.label], 2), what)
+def split_by_depth(nuclei, stack, r_px):
+    """2D nuclei labels of a z-stack, with objects that span two depth levels resolved."""
+    nuclei = nuclei.copy()
+    sm = ndi.gaussian_filter(stack.astype(float), (0.7, 2, 2))
+    sm = np.clip(sm - np.median(sm), 0, None)
+    depth = (sm * np.arange(len(sm))[:, None, None]).sum(0) / (sm.sum(0) + 1e-9)   # mean z per pixel
+    props = measure.regionprops(nuclei)
+    spread = {p.label: np.ptp(np.percentile(depth[p.slice][p.image], [5, 95])) for p in props}
+    level = {p.label: np.median(depth[p.slice][p.image]) for p in props}
+    v = np.array(list(spread.values()))
+    cut = np.median(v) + 5 * 1.4826 * np.median(np.abs(v - np.median(v)))   # far above the others
+    for p in props:
+        if spread[p.label] <= cut:
+            continue
+        d, obj = depth[p.slice], p.image               # two depth levels: cut along the step
+        hi = obj & (d > filters.threshold_otsu(d[obj]))
+        seeds = np.zeros(obj.shape, int)
+        for k, part in enumerate((obj & ~hi, hi), 1):
+            seeds[morphology.binary_erosion(part, morphology.disk(3))] = k
+        sub = segmentation.watershed(filters.sobel(d), seeds, mask=obj)
+        z = [np.median(d[sub == k]) for k in (1, 2)]
+        small = 1 + int((sub == 2).sum() < (sub == 1).sum())
+        part = np.zeros(nuclei.shape, bool); part[p.slice] = sub == small
+        ring = morphology.binary_dilation(part, morphology.disk(3)) & ~part
+        near = [n for n in np.unique(nuclei[ring]) if n not in (0, p.label)]
+        owner = [n for n in near if abs(level[n] - z[small - 1]) < abs(z[0] - z[1]) / 2]
+        what = "kept whole"
+        if owner:                                      # the 2D border was in the wrong place
+            nuclei[part] = owner[0]; what = f"part given to neighbour {owner[0]}"
+        elif part.sum() >= 0.3 * np.pi * r_px ** 2:    # a second nucleus
+            nuclei[part] = nuclei.max() + 1; what = "split in two"
+            level[nuclei.max()], level[p.label] = z[small - 1], z[2 - small]
+        print(p.label, round(spread[p.label], 2), what)
+    return nuclei
 ```
 - Compare each spread with the other objects, not with a fixed number. A single nucleus is
   tilted and domed, so its depth already varies; how much depends on the sample and the z step.
 - A flagged object has three outcomes. Its smaller part belongs to a neighbour at the same depth
   (give it back), or it is a second nucleus (nucleus-sized part, no such neighbour), or it is one
-  nucleus with a small bright body on it (leave it whole). The loop picks the outcome from the
+  nucleus with a small bright body on it (leave it whole). The function picks the outcome from the
   data. Splitting every flagged object makes false nuclei; stopping at the flag leaves the merge.
 - In that simulation the 2D recipe merged 36 pairs at two depths. This step split 24 of them
   correctly, changed no single nucleus, and changed nothing in 12 stacks without a depth gap. A

@@ -57,6 +57,11 @@ est = out["estimates"]                                # dict, see below
 - **Few scans per site:** unshrunk offsets from a handful of scans are noisy and can score worse
   than no correction. Keep `eb=True`, and compare on held-out subjects: no correction,
   `eb=False` and `eb=True`.
+- **One shrinkage step only:** ComBat's EB is the shrinkage. Do not stack more on top: an extra
+  g-prior, a damping factor, or harder shrinkage for one feature family. Each such step can look
+  slightly better on the development data and still pull the offsets toward zero on new scans.
+  A gain under about 0.01 on development data is noise. Keep the plain EB fit unless a variant
+  wins clearly on held-out subjects and held-out sites.
 - Keep features on their natural scale. ComBat standardises each feature internally, so very
   different units across features are fine. A feature that is constant within a site, or has
   missing values, breaks the fit; drop or impute it first.
@@ -68,9 +73,15 @@ new = neuroCombatFromTraining(dat=Y_new.T, batch=meta_new["site"].values, estima
 ```
 - New scans must come from sites in the training data; an unseen site raises `ValueError`.
 - To export a model, store the per-site offsets computed above, with the feature order.
-- **Unseen site:** there is no estimate for it. The usual fallback is the mean offset of the
-  training sites that share its vendor (or scanner model or field strength). If no such group
-  exists, apply no correction.
+- **Unseen site:** there is no estimate for it. Use the plain mean of the offsets of the training
+  sites that share its vendor (or else scanner model or field strength). Take the EB offsets as
+  they are and average them. Do not shrink that mean again toward zero. With two or three sites per
+  vendor, any estimate of the spread between sites is very noisy, and a second shrinkage step
+  (a mixed-model BLUP, a g-prior) can cut the correction to a small fraction of its size. The
+  unseen site then stays almost uncorrected. If no such group exists, apply no correction.
+- Test the fallback by leaving one site out: fit without it, apply the fallback to its scans, and
+  score that against no correction. Do this for every site of each vendor, not on the development
+  score of the full fit, where the fallback is never used.
 
 ## Checks
 - Score every candidate on held-out subjects with the same metric the study uses, next to no

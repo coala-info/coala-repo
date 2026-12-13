@@ -108,9 +108,29 @@ res$table$FDR <- p.adjust(res$table$PValue, "BH")    # BH within each experiment
 - ChIP-seq with spike-in chromatin and inputs: a library's exposure is proportional to its host
   input depth times its spike-in enrichment (spike-in IP over spike-in input), taken as a robust
   summary (median of region log ratios) over spike-in regions that behave alike across samples.
-  Check the spike-in first: compare each library's region-wise spike-in IP/input profile with its
-  matched peers; a library whose profile departs is not a sound scaling anchor, and removing it
-  usually means removing its whole matched pair.
+  Check the spike-in before you trust it (next section).
+
+### Check the spike-in reference
+A library with a broken spike-in is not a sound scaling anchor. But most spike-ins that look odd
+are fine, and dropping a good library costs a whole matched pair of power. Test them this way:
+- **Scale by count noise first.** Divide each region's log(spike-in IP / spike-in input) residual
+  by its expected noise, `sqrt((1/(IP + 0.5) + 1/(input + 0.5) + dispersion) / log(2)^2)`.
+  Low depth, a small input or many zero counts make a profile noisy. Noise alone is not a failure.
+  Never reject a library for its depth or its fraction of zero counts by itself.
+- **Compare within the matched pair, then across pairs.** For each pair (block), take the
+  region-wise difference, perturbed minus control, of the scaled log ratios. Compare that
+  difference with the same difference in the other pairs of the experiment. Do not compare one
+  library's spread with a fixed expected spread.
+- **A shared profile is not a failure.** A regional pattern that both libraries of one pair share
+  cancels in the difference. It is a block effect, and the paired design already removes it.
+- **A level shift is not a failure.** When all spike-in regions of one library move together,
+  its exposure changes, not its validity. Judge the shape across regions, not the level.
+- **Flag in two steps.** First flag a pair whose difference score is an outlier among pairs, for
+  example above the Tukey upper fence (Q3 + 1.5 x IQR). Then, inside that pair, mark only the
+  library whose own profile departs from same-condition libraries in the other pairs. A paired
+  analysis then drops that pair, but the partner library itself is still usable.
+- With only a few pairs, an outlier rule has little power. Report each score and the cut-off,
+  and plot the region-wise profiles before you drop data.
 
 ## Tips for Success
 - **Raw Counts**: Always input raw, untransformed integer counts. Do not use RPKM, FPKM, or TPM.

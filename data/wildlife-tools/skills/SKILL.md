@@ -139,12 +139,20 @@ P = (cal_cos.predict(cos.ravel()).reshape(cos.shape)
    passes `t_known`.
 2. Group the remaining queries with agglomerative clustering on `1 - P`:
    `AgglomerativeClustering(n_clusters=None, metric="precomputed", linkage="average",
-   distance_threshold=1 - t_new)`. Each group is a new animal.
+   distance_threshold=1 - t_new)`. Each group is a new animal. `P` must be the calibrated score
+   from the section above. A raw or weighted sum of uncalibrated scores has no fixed meaning, so
+   one `t_new` cannot fit it across species or data sets.
 3. Never merge two different known identities, and never let one weak link join two large groups.
    Single linkage and connected components chain different animals into one cluster; average
    linkage, or requiring two strong links before a merge, avoids that.
 4. High-precision local matches can act as must-links (pairs forced into one cluster), when the
    reference pairs show that a match count above some level is almost never a different animal.
+5. Cannot-links work the other way. When the data show that an animal is photographed in one
+   session only (see "Copy the structure of the queries" below), two new-animal photos from
+   different sessions are almost never one animal. Forbid that merge, or add a strong penalty to
+   its distance, and check the rule on the simulation.
+6. Keep step 1 strict. Do not later absorb leftover queries into known animals with a looser
+   cut-off. A new animal pulled into a known one costs both clusters.
 
 ### Choose every threshold on a simulation
 Build a mock task from the reference set alone:
@@ -161,6 +169,21 @@ Tune per species or per data set: score scales differ between species. When a sp
 labels, choose cut-offs from a clear gap in the score distribution and check sample pairs by eye.
 Do not select the shortlist or the pairs with the held-out labels; that leaks the answer into the
 simulation and makes its scores look better than the real ones.
+
+### Copy the structure of the queries
+A simulation only predicts the real result when it looks like the real task. Before you tune,
+compare the query metadata with the reference metadata, and make the mock queries match:
+- **Sessions.** Count how many dates (or encounters) each reference animal spans. Look at how
+  the query photos fall on dates. If each animal is usually seen in one session, hold out whole
+  sessions (all photos of one animal on one date), not the latest photos of each animal. A mock
+  task that mixes dates gives cross-date links the real task will not have.
+- **Fields that are missing.** If the queries lack a field the reference has (viewpoint,
+  orientation, place), drop that field from the mock queries too, and tune without it.
+- **Years.** If the queries come from later years than the reference, hold out the latest years.
+- **Photos per animal.** Match the number of photos per mock query animal to what the query set
+  suggests.
+A large gap between the simulation score and a plausible real score usually means the mock task
+differs from the real one in one of these ways.
 
 ### Metadata
 Use what the metadata gives: side or viewpoint, date and time, place. Photos taken seconds apart at
@@ -181,4 +204,8 @@ keypoint matches before merging.
 - Report, per species, the simulation score of the setting you use, and the number of predicted
   clusters next to the number of known animals in the reference set.
 - Look at a few assigned and a few new clusters: open two photos of one cluster side by side.
+- Compare the sizes of the new clusters with the photos per animal in the reference set. A new
+  cluster far larger than any reference animal is almost always several animals merged.
+- Count how many dates each new cluster spans. If animals are seen in one session, a cluster
+  that spans several dates is a merge.
 - Check that every query photo has exactly one label and that no label is empty.

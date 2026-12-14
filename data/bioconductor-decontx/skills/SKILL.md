@@ -93,6 +93,34 @@ In the simulation the cap changed 2 to 9% of the cells, left single cells as the
 brought the doublets closer to the truth than no correction. Use the capped fraction for the
 subtraction and for the reported per-cell contamination.
 
+## The native profile sets the fraction
+DecontX, and any fit of the same model you write yourself, gives each cell the contamination
+that its native profile cannot explain. Anything that makes the native profile less like the
+cell's real expression pushes counts into the soup and raises the fraction.
+- Keep cluster profiles, or a mix of a cell's two best clusters for a cell between clusters.
+  Fix the inflated cells with the cap above, not by changing the profile.
+- Do not replace cluster profiles with an average over each cell's nearest neighbours. The
+  average blurs each cell's own program, and the fit moves the part it cannot explain into the
+  soup. The fraction comes out too high in every channel.
+- Test any other change to the profile the same way: more or fewer clusters, smoothing,
+  imputation, a different embedding. Use the known-truth test from "Using Background Data".
+  Keep the version with the smallest bias in the fractions, not the one that removes the most
+  or the least.
+- A fixed bias hurts most in the channel with the lowest contamination. There it is the
+  largest share of what you remove.
+
+### Check the fraction with genes a population does not express
+Pick genes that are high in the channel's soup and near zero in one population's native
+profile, such as markers of another population. In that population's cells, these counts can
+only come from the soup:
+```python
+# one channel, one population: g = those genes, soup from the empty droplets, N = total counts
+rho_marker = O[np.ix_(g, cells)].sum(axis=0) / (soup[g].sum() * N[cells])
+```
+Compare the median of `rho_marker` with the median fitted fraction of the same cells, in each
+channel. A gap in the same direction in every channel means the native profile is off, not
+the soup.
+
 ## Per-cell contamination with the channel's own soup
 DecontX estimates the contamination fraction of ordinary single cells well (`$contamination`,
 or `colData(sce)$decontX_contamination`); see the section above for doublets and cells between
@@ -123,6 +151,7 @@ On sparse data, compute only where `O > 0`: an entry that is 0 stays 0.
 - Each cell's fraction against its cluster's median: no group of cells far above it is left
   uncapped (doublets, cells between clusters).
 - The share of counts removed in each channel against the mean contamination fraction.
+- The median fitted fraction in each channel against the marker-gene estimate above.
 - Genes enriched in one channel's soup over the other channels: their counts in that
   channel's cells should fall.
 - Markers of one population in cells of another population should fall; markers in their

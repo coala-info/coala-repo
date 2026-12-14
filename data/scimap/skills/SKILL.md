@@ -62,6 +62,8 @@ pos_share = (X > 0.5).groupby(df["cluster"].astype(str)).mean()
 ```
 
 - **Check every lineage gate.** Print, for each marker, the share of all cells above its gate, and the share in each cluster. A lineage marker that is positive in a large part of every cluster has its gate in the background, from spill-over, non-specific staining or a skewed distribution. Raise that gate by hand, or read that marker only relative to other clusters.
+- **Raise a gate only for that reason**, and only until the marker is negative in clusters of other lineages. Then list the clusters that lose the marker. A cluster that was clearly positive and loses it because of the new gate is a gate error, not a new label.
+- **Do not drop zeros before fitting a gate.** A Gaussian mixture fitted on non-zero values only puts the gate higher when many cells are zero. Clusters that are truly positive can then fall below half positive and lose their lineage.
 
 ## Phenotype cells
 
@@ -156,15 +158,16 @@ A cluster high in CAIX or VEGF that also carries two myeloid markers is myeloid.
 ## Rules for labelling clusters
 
 1. **Lymphoid markers first.** Lateral spill-over at cell contacts adds the neighbours' markers to a cell, and small lymphocytes beside large macrophages or fibroblasts pick up those markers. CD3 or CD20 in most cells of a cluster is strong evidence. Myeloid or stromal signal in that cluster is often spill-over.
-2. **Myeloid on two markers.** CD68 also stains some tumor cells, and in many panels it has a broad background. Call a cluster myeloid when two myeloid markers (CD68, CD163, CD14, CD16, CD11b, CD11c, CD64) are positive in a large share of its cells.
+2. **Myeloid on two markers.** CD68 also stains some tumor cells, and in many panels it has a broad background. Call a cluster myeloid when two myeloid markers (CD68, CD163, CD14, CD16, CD11b, CD11c, CD64) are positive in a large share of its cells. Only rule 1 outranks this. No single other marker overrides it, whether a state marker or a high share of a marker from another lineage.
 3. **Stroma on one dominant marker.** A cluster whose strongest lineage signal is one stromal or matrix marker is stroma. Collagen I alone is matrix-rich stroma, αSMA alone is myofibroblasts, pericytes or vessel wall, and CD31 alone is endothelium.
-4. **Tumor by exclusion when the panel has no tumor marker.** Some panels carry no SOX10, MelanA, S100 or cytokeratin. Then tumor cells are the clusters with no immune, myeloid or stromal lineage marker above the gate in most cells. Vimentin, AXL and state markers do not change that.
+4. **Tumor by exclusion when the panel has no tumor marker.** Some panels carry no SOX10, MelanA, S100 or cytokeratin. Then tumor cells are the clusters with no immune, myeloid or stromal lineage marker above the gate in most cells. Vimentin, AXL and state markers do not change that. A cluster also needs no lineage marker clearly above the other clusters' background (rule 6). Exclusion is the last step: a cluster must not reach it because an earlier rule was made stricter.
 5. **Two lineages in one cluster.** Compare the two shares, and look at whether the two markers share cells or only touch. A small share of a second lineage is spill-over; label the dominant lineage.
 6. Marker-poor immune cells (for example HLA-DR-negative or CD45-low macrophages) still carry their lineage marker above the background of the other clusters. Compare each cluster with the rest, not only with the gate.
 
 ## Checks after labelling
 
 1. List each class with its clusters, cell count and share of all cells. A class that holds half the cells, or none, needs a second look.
-2. For each cluster labelled tumor, print its top myeloid and stromal shares. Two myeloid markers in most cells, or one dominant stromal marker, means the label is wrong.
-3. For each cluster labelled myeloid or stroma, check that the evidence is lineage markers, not CAIX, VEGF, Ki-67 or PD-L1.
-4. Lymphoid clusters: CD8 against CD4, FOXP3 for regulatory T cells, and both CD4 and CD8 for double-positive cells. Use the share of positive cells, not the mean.
+2. For each cluster labelled tumor, print its top myeloid and stromal shares. Two myeloid markers in most cells, or one dominant stromal marker, means the label is wrong. Fix the rule that sent it there, not only that cluster. Run this check on the final labels, after every gate or rule change.
+3. When you change a gate or add a rule, list the clusters whose label changed. Each change needs lineage evidence. A cluster that moved from myeloid or stroma to tumor needs evidence for tumor, not just lost evidence for its old label.
+4. For each cluster labelled myeloid or stroma, check that the evidence is lineage markers, not CAIX, VEGF, Ki-67 or PD-L1.
+5. Lymphoid clusters: CD8 against CD4, FOXP3 for regulatory T cells, and both CD4 and CD8 for double-positive cells. Use the share of positive cells, not the mean.
